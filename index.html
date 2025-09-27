@@ -1,0 +1,631 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Swordigo - Aventura 2D</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background: #222;
+            color: white;
+            font-family: Arial, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            height: 100vh;
+            overflow: hidden;
+        }
+        canvas {
+            border: 2px solid #fff;
+            background: #000;
+            max-width: 100vw;
+            max-height: 80vh;
+        }
+        .controles {
+            margin-top: 5px;
+            text-align: center;
+            font-size: 12px;
+        }
+    </style>
+</head>
+<body>
+    <h1>Swordigo - Aventura 2D</h1>
+    <canvas id="gameCanvas" width="1024" height="768"></canvas>
+    <div class="controles">
+        <p><strong>Controles:</strong> WASD/Flechas: Mover | Espacio: Atacar | R: Reiniciar (al morir)</p>
+        <p><strong>Objetivo:</strong> Recoge todos los objetos azules y evita/mata a los enemigos rojos</p>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+
+        // Constantes
+        const ANCHO = 1024;
+        const ALTO = 768;
+        const FPS = 60;
+
+        // Colores
+        const NEGRO = '#000000';
+        const BLANCO = '#ffffff';
+        const ROJO = '#ff0000';
+        const VERDE = '#00ff00';
+        const AZUL = '#0000ff';
+        const AMARILLO = '#ffff00';
+        const MARRON = '#8b4513';
+
+        // Variables de entrada
+        const teclas = {};
+
+        // Clases del juego
+        class Jugador {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.ancho = 32;
+                this.alto = 32;
+                this.velocidad = 5;
+                this.vidaMaxima = 100;
+                this.vida = this.vidaMaxima;
+                this.atacando = false;
+                this.tiempoAtaque = 0;
+                this.rangoAtaque = 50;
+            }
+
+            mover(dx, dy, paredes) {
+                const nuevoX = this.x + dx * this.velocidad;
+                const nuevoY = this.y + dy * this.velocidad;
+
+                const jugadorRect = {
+                    x: nuevoX,
+                    y: nuevoY,
+                    ancho: this.ancho,
+                    alto: this.alto
+                };
+
+                let colision = false;
+                for (const pared of paredes) {
+                    if (this.colisionRect(jugadorRect, pared)) {
+                        colision = true;
+                        break;
+                    }
+                }
+
+                if (!colision) {
+                    this.x = nuevoX;
+                    this.y = nuevoY;
+                }
+
+                // Mantener dentro de la pantalla
+                this.x = Math.max(0, Math.min(this.x, ANCHO - this.ancho));
+                this.y = Math.max(0, Math.min(this.y, ALTO - this.alto));
+            }
+
+            atacar() {
+                this.atacando = true;
+                this.tiempoAtaque = 20;
+            }
+
+            actualizar() {
+                if (this.tiempoAtaque > 0) {
+                    this.tiempoAtaque--;
+                } else {
+                    this.atacando = false;
+                }
+            }
+
+            recibirDano(dano) {
+                this.vida -= dano;
+                if (this.vida < 0) this.vida = 0;
+            }
+
+            dibujar(ctx) {
+                // Dibujar samurai
+                ctx.fillStyle = this.atacando ? '#FFD700' : '#4169E1'; // Dorado al atacar, azul normal
+                ctx.fillRect(this.x, this.y, this.ancho, this.alto);
+                
+                // Cuerpo del samurai
+                ctx.fillStyle = '#8B4513'; // Marrón para el cuerpo
+                ctx.fillRect(this.x + 8, this.y + 10, 16, 20);
+                
+                // Cabeza
+                ctx.fillStyle = '#FDBCB4'; // Color piel
+                ctx.fillRect(this.x + 10, this.y + 2, 12, 10);
+                
+                // Katana
+                ctx.strokeStyle = this.atacando ? '#FFD700' : '#C0C0C0';
+                ctx.lineWidth = 3;
+                ctx.beginPath();
+                if (this.atacando) {
+                    ctx.moveTo(this.x + 16, this.y + 8);
+                    ctx.lineTo(this.x + 35, this.y - 5);
+                } else {
+                    ctx.moveTo(this.x + 20, this.y + 15);
+                    ctx.lineTo(this.x + 28, this.y + 5);
+                }
+                ctx.stroke();
+
+                // Dibujar rango de ataque si está atacando
+                if (this.atacando) {
+                    ctx.strokeStyle = '#FFD700';
+                    ctx.lineWidth = 2;
+                    ctx.beginPath();
+                    ctx.arc(this.x + this.ancho/2, this.y + this.alto/2, this.rangoAtaque, 0, 2 * Math.PI);
+                    ctx.stroke();
+                }
+            }
+
+            colisionRect(rect1, rect2) {
+                return rect1.x < rect2.x + rect2.ancho &&
+                       rect1.x + rect1.ancho > rect2.x &&
+                       rect1.y < rect2.y + rect2.alto &&
+                       rect1.y + rect1.alto > rect2.y;
+            }
+        }
+
+        class Enemigo {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.ancho = 24;
+                this.alto = 24;
+                this.velocidad = 2;
+                this.vida = 50;
+                this.dano = 10;
+                this.tiempoAtaque = 0;
+                this.vivo = true;
+            }
+
+            perseguirJugador(jugador, paredes) {
+                if (!this.vivo) return;
+
+                const dx = jugador.x - this.x;
+                const dy = jugador.y - this.y;
+                const distancia = Math.sqrt(dx*dx + dy*dy);
+
+                if (distancia > 0) {
+                    const dirX = dx / distancia;
+                    const dirY = dy / distancia;
+
+                    const nuevoX = this.x + dirX * this.velocidad;
+                    const nuevoY = this.y + dirY * this.velocidad;
+
+                    const enemigoRect = {
+                        x: nuevoX,
+                        y: nuevoY,
+                        ancho: this.ancho,
+                        alto: this.alto
+                    };
+
+                    let colision = false;
+                    for (const pared of paredes) {
+                        if (this.colisionRect(enemigoRect, pared)) {
+                            colision = true;
+                            break;
+                        }
+                    }
+
+                    if (!colision) {
+                        this.x = nuevoX;
+                        this.y = nuevoY;
+                    }
+                }
+            }
+
+            atacarJugador(jugador) {
+                if (!this.vivo) return;
+
+                const jugadorRect = {
+                    x: jugador.x,
+                    y: jugador.y,
+                    ancho: jugador.ancho,
+                    alto: jugador.alto
+                };
+
+                const enemigoRect = {
+                    x: this.x,
+                    y: this.y,
+                    ancho: this.ancho,
+                    alto: this.alto
+                };
+
+                if (this.colisionRect(jugadorRect, enemigoRect)) {
+                    jugador.vida = 0; // Muerte instantánea al tocar
+                }
+            }
+
+            recibirDano(dano) {
+                this.vida -= dano;
+                if (this.vida <= 0) {
+                    this.vivo = false;
+                }
+            }
+
+            actualizar() {
+                if (this.tiempoAtaque > 0) {
+                    this.tiempoAtaque--;
+                }
+            }
+
+            dibujar(ctx) {
+                if (this.vivo) {
+                    // Dibujar planta carnívora
+                    // Tallo
+                    ctx.fillStyle = '#228B22'; // Verde oscuro
+                    ctx.fillRect(this.x + 8, this.y + 15, 8, 9);
+                    
+                    // Cabeza de la planta (boca)
+                    ctx.fillStyle = '#DC143C'; // Rojo carmesí
+                    ctx.fillRect(this.x + 2, this.y + 2, 20, 15);
+                    
+                    // Dientes
+                    ctx.fillStyle = '#FFFFFF';
+                    for (let i = 0; i < 4; i++) {
+                        ctx.fillRect(this.x + 4 + i * 4, this.y + 4, 2, 4);
+                        ctx.fillRect(this.x + 4 + i * 4, this.y + 11, 2, 4);
+                    }
+                    
+                    // Hojas laterales
+                    ctx.fillStyle = '#32CD32'; // Verde lima
+                    ctx.fillRect(this.x - 2, this.y + 8, 6, 8);
+                    ctx.fillRect(this.x + 20, this.y + 8, 6, 8);
+                }
+            }
+
+            colisionRect(rect1, rect2) {
+                return rect1.x < rect2.x + rect2.ancho &&
+                       rect1.x + rect1.ancho > rect2.x &&
+                       rect1.y < rect2.y + rect2.alto &&
+                       rect1.y + rect1.alto > rect2.y;
+            }
+        }
+
+        class Objeto {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.ancho = 20;
+                this.alto = 20;
+                this.recogido = false;
+            }
+
+            verificarColision(jugador) {
+                if (this.recogido) return false;
+
+                const jugadorRect = {
+                    x: jugador.x,
+                    y: jugador.y,
+                    ancho: jugador.ancho,
+                    alto: jugador.alto
+                };
+
+                const objetoRect = {
+                    x: this.x,
+                    y: this.y,
+                    ancho: this.ancho,
+                    alto: this.alto
+                };
+
+                if (this.colisionRect(jugadorRect, objetoRect)) {
+                    this.recogido = true;
+                    return true;
+                }
+                return false;
+            }
+
+            dibujar(ctx) {
+                if (!this.recogido) {
+                    // Dibujar fruta (manzana)
+                    // Cuerpo de la manzana
+                    ctx.fillStyle = '#FF4500'; // Rojo naranja
+                    ctx.beginPath();
+                    ctx.arc(this.x + this.ancho/2, this.y + this.alto/2 + 2, 8, 0, 2 * Math.PI);
+                    ctx.fill();
+                    
+                    // Tallo
+                    ctx.fillStyle = '#8B4513'; // Marrón
+                    ctx.fillRect(this.x + this.ancho/2 - 1, this.y + 2, 2, 4);
+                    
+                    // Hoja
+                    ctx.fillStyle = '#32CD32'; // Verde
+                    ctx.fillRect(this.x + this.ancho/2 + 2, this.y + 3, 4, 2);
+                }
+            }
+
+            colisionRect(rect1, rect2) {
+                return rect1.x < rect2.x + rect2.ancho &&
+                       rect1.x + rect1.ancho > rect2.x &&
+                       rect1.y < rect2.y + rect2.alto &&
+                       rect1.y + rect1.alto > rect2.y;
+            }
+        }
+
+        class Nivel {
+            constructor(numero) {
+                this.numero = numero;
+                this.paredes = [];
+                this.enemigos = [];
+                this.objetos = [];
+                this.objetosNecesarios = 3 + numero;
+                this.completado = false;
+                this.generarNivel();
+            }
+
+            generarNivel() {
+                this.generarLaberinto();
+
+                // Generar enemigos
+                for (let i = 0; i < 2 + this.numero; i++) {
+                    let intentos = 0;
+                    while (intentos < 100) {
+                        const x = Math.random() * (ANCHO - 100) + 50;
+                        const y = Math.random() * (ALTO - 100) + 50;
+                        const enemigoRect = { x, y, ancho: 24, alto: 24 };
+
+                        let colision = false;
+                        for (const pared of this.paredes) {
+                            if (this.colisionRect(enemigoRect, pared)) {
+                                colision = true;
+                                break;
+                            }
+                        }
+
+                        if (!colision) {
+                            this.enemigos.push(new Enemigo(x, y));
+                            break;
+                        }
+                        intentos++;
+                    }
+                }
+
+                // Generar objetos
+                for (let i = 0; i < this.objetosNecesarios; i++) {
+                    let intentos = 0;
+                    while (intentos < 100) {
+                        const x = Math.random() * (ANCHO - 100) + 50;
+                        const y = Math.random() * (ALTO - 100) + 50;
+                        const objetoRect = { x, y, ancho: 20, alto: 20 };
+
+                        let colision = false;
+                        for (const pared of this.paredes) {
+                            if (this.colisionRect(objetoRect, pared)) {
+                                colision = true;
+                                break;
+                            }
+                        }
+
+                        if (!colision) {
+                            this.objetos.push(new Objeto(x, y));
+                            break;
+                        }
+                        intentos++;
+                    }
+                }
+            }
+
+            generarLaberinto() {
+                // Bordes
+                this.paredes.push({ x: 0, y: 0, ancho: ANCHO, alto: 20 });
+                this.paredes.push({ x: 0, y: ALTO-20, ancho: ANCHO, alto: 20 });
+                this.paredes.push({ x: 0, y: 0, ancho: 20, alto: ALTO });
+                this.paredes.push({ x: ANCHO-20, y: 0, ancho: 20, alto: ALTO });
+
+                // Paredes internas
+                for (let i = 0; i < 10 + this.numero * 2; i++) {
+                    const ancho = Math.random() * 90 + 60;
+                    const alto = Math.random() * 20 + 20;
+                    const x = Math.random() * (ANCHO - ancho - 100) + 50;
+                    const y = Math.random() * (ALTO - alto - 100) + 50;
+                    this.paredes.push({ x, y, ancho, alto });
+                }
+            }
+
+            actualizar(jugador) {
+                // Actualizar enemigos
+                for (const enemigo of this.enemigos) {
+                    enemigo.actualizar();
+                    enemigo.perseguirJugador(jugador, this.paredes);
+                    enemigo.atacarJugador(jugador);
+                }
+
+                // Verificar ataques del jugador
+                if (jugador.atacando) {
+                    const jugadorCentro = {
+                        x: jugador.x + jugador.ancho/2,
+                        y: jugador.y + jugador.alto/2
+                    };
+
+                    for (const enemigo of this.enemigos) {
+                        if (enemigo.vivo) {
+                            const enemigoCentro = {
+                                x: enemigo.x + enemigo.ancho/2,
+                                y: enemigo.y + enemigo.alto/2
+                            };
+                            const distancia = Math.sqrt(
+                                Math.pow(jugadorCentro.x - enemigoCentro.x, 2) +
+                                Math.pow(jugadorCentro.y - enemigoCentro.y, 2)
+                            );
+                            if (distancia <= jugador.rangoAtaque) {
+                                enemigo.recibirDano(25);
+                            }
+                        }
+                    }
+                }
+
+                // Verificar recolección de objetos
+                for (const objeto of this.objetos) {
+                    objeto.verificarColision(jugador);
+                }
+
+                // Verificar si el nivel está completado
+                const objetosRecogidos = this.objetos.filter(obj => obj.recogido).length;
+                if (objetosRecogidos >= this.objetosNecesarios) {
+                    this.completado = true;
+                }
+            }
+
+            dibujar(ctx) {
+                // Dibujar paredes
+                ctx.fillStyle = MARRON;
+                for (const pared of this.paredes) {
+                    ctx.fillRect(pared.x, pared.y, pared.ancho, pared.alto);
+                }
+
+                // Dibujar enemigos
+                for (const enemigo of this.enemigos) {
+                    enemigo.dibujar(ctx);
+                }
+
+                // Dibujar objetos
+                for (const objeto of this.objetos) {
+                    objeto.dibujar(ctx);
+                }
+            }
+
+            colisionRect(rect1, rect2) {
+                return rect1.x < rect2.x + rect2.ancho &&
+                       rect1.x + rect1.ancho > rect2.x &&
+                       rect1.y < rect2.y + rect2.alto &&
+                       rect1.y + rect1.alto > rect2.y;
+            }
+        }
+
+        class Juego {
+            constructor() {
+                this.jugador = new Jugador(50, 50);
+                this.nivelActual = 1;
+                this.nivel = new Nivel(this.nivelActual);
+                this.juegoTerminado = false;
+            }
+
+            actualizar() {
+                if (this.juegoTerminado) return;
+
+                // Movimiento del jugador
+                let dx = 0, dy = 0;
+                if (teclas['ArrowLeft'] || teclas['KeyA']) dx = -1;
+                if (teclas['ArrowRight'] || teclas['KeyD']) dx = 1;
+                if (teclas['ArrowUp'] || teclas['KeyW']) dy = -1;
+                if (teclas['ArrowDown'] || teclas['KeyS']) dy = 1;
+
+                this.jugador.mover(dx, dy, this.nivel.paredes);
+                this.jugador.actualizar();
+
+                // Actualizar nivel
+                this.nivel.actualizar(this.jugador);
+
+                // Verificar si el jugador murió
+                if (this.jugador.vida <= 0) {
+                    this.juegoTerminado = true;
+                }
+
+                // Verificar si el nivel está completado
+                if (this.nivel.completado) {
+                    this.siguienteNivel();
+                }
+            }
+
+            siguienteNivel() {
+                this.nivelActual++;
+                this.nivel = new Nivel(this.nivelActual);
+                this.jugador.x = 50;
+                this.jugador.y = 50;
+                this.jugador.vida = this.jugador.vidaMaxima;
+            }
+
+            reiniciarJuego() {
+                this.jugador = new Jugador(50, 50);
+                this.nivelActual = 1;
+                this.nivel = new Nivel(this.nivelActual);
+                this.juegoTerminado = false;
+            }
+
+            dibujar(ctx) {
+                ctx.fillStyle = NEGRO;
+                ctx.fillRect(0, 0, ANCHO, ALTO);
+
+                if (!this.juegoTerminado) {
+                    // Dibujar nivel
+                    this.nivel.dibujar(ctx);
+
+                    // Dibujar jugador
+                    this.jugador.dibujar(ctx);
+
+                    // Dibujar UI
+                    this.dibujarUI(ctx);
+                } else {
+                    // Pantalla de game over
+                    ctx.fillStyle = ROJO;
+                    ctx.font = '36px Arial';
+                    ctx.textAlign = 'center';
+                    ctx.fillText('¡GAME OVER!', ANCHO/2, ALTO/2);
+
+                    ctx.fillStyle = BLANCO;
+                    ctx.font = '24px Arial';
+                    ctx.fillText('Presiona ESPACIO para reiniciar', ANCHO/2, ALTO/2 + 50);
+                }
+            }
+
+            dibujarUI(ctx) {
+                // Barra de vida
+                const barraAncho = 200;
+                const barraAlto = 20;
+                const vidaPorcentaje = this.jugador.vida / this.jugador.vidaMaxima;
+
+                ctx.fillStyle = ROJO;
+                ctx.fillRect(10, 10, barraAncho, barraAlto);
+                ctx.fillStyle = VERDE;
+                ctx.fillRect(10, 10, barraAncho * vidaPorcentaje, barraAlto);
+                ctx.strokeStyle = BLANCO;
+                ctx.lineWidth = 2;
+                ctx.strokeRect(10, 10, barraAncho, barraAlto);
+
+                // Texto de vida
+                ctx.fillStyle = BLANCO;
+                ctx.font = '18px Arial';
+                ctx.textAlign = 'left';
+                ctx.fillText(`Vida: ${Math.floor(this.jugador.vida)}/${this.jugador.vidaMaxima}`, 10, 50);
+
+                // Nivel actual
+                ctx.fillText(`Nivel: ${this.nivelActual}`, 10, 75);
+
+                // Objetos recogidos
+                const objetosRecogidos = this.nivel.objetos.filter(obj => obj.recogido).length;
+                ctx.fillText(`Objetos: ${objetosRecogidos}/${this.nivel.objetosNecesarios}`, 10, 100);
+            }
+        }
+
+        // Inicializar juego
+        const juego = new Juego();
+
+        // Event listeners
+        document.addEventListener('keydown', (e) => {
+            teclas[e.code] = true;
+            if (e.code === 'Space') {
+                e.preventDefault();
+                juego.jugador.atacar();
+            }
+            if (e.code === 'Space' && juego.juegoTerminado) {
+                e.preventDefault();
+                juego.reiniciarJuego();
+            }
+        });
+
+        document.addEventListener('keyup', (e) => {
+            teclas[e.code] = false;
+        });
+
+        // Loop principal del juego
+        function gameLoop() {
+            juego.actualizar();
+            juego.dibujar(ctx);
+            requestAnimationFrame(gameLoop);
+        }
+
+        // Iniciar el juego
+        gameLoop();
+    </script>
+</body>
+</html>
